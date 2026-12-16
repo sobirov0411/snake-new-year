@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>New Year Snake</title>
+<style>
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding-bottom: 60px;
+    background: linear-gradient(180deg, #0b1d3a, #16386a);
+    color: white;
+    font-family: Arial, sans-serif;
+    overflow-x: hidden;
+  }
+  h1 { margin: 6px 0 2px; text-align: center; }
+  .sub { margin: 0 0 10px; color: #ffd166; font-size: 15px; }
+  #score, #best { font-size: 20px; margin-bottom: 8px; }
+  canvas#game {
+    background: #0b1d3a;
+    border: 4px solid #e63946;
+    border-radius: 10px;
+    box-shadow: 0 0 18px rgba(230,57,70,.55), 0 0 40px rgba(42,157,143,.35);
+    width: min(90vw, 400px);
+    height: auto;
+    touch-action: none;
+  }
+  .lights { display: flex; gap: 12px; margin-top: 8px; }
+  .lights span {
+    width: 12px; height: 12px; border-radius: 50%;
+    background: var(--c);
+    box-shadow: 0 0 10px var(--c);
+    animation: twinkle 1.4s ease-in-out infinite;
+  }
+  @keyframes twinkle { 50% { opacity: .3; } }
+
+  /* Qor qatlami: bosishlarga xalaqit bermaydi */
+  #sky {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 8;
+  }
+
+  .buttons {
+    margin-top: 15px;
+    display: grid;
+    grid-template-columns: 60px 60px 60px;
+    gap: 5px;
+  }
+  button {
+    width: 60px; height: 60px;
+    border: none; border-radius: 15px;
+    background: #c1121f; color: white;
+    font-size: 32px; font-weight: bold;
+    cursor: pointer;
+    box-shadow: 0 4px 0 #7a0b13;
+  }
+  button:active { transform: translateY(4px); box-shadow: none; }
+  .empty { visibility: hidden; }
+  #restart, #again {
+    margin: 15px 0;
+    width: auto; height: auto;
+    padding: 10px 20px;
+    font-size: 18px;
+    background: #2a9d8f;
+    box-shadow: 0 4px 0 #1b6b61;
+  }
+
+  /* Rekord oynasi: portlash qorlari (z-index 8) uning ustida uchadi */
+  #record {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(5,12,28,.7);
+    z-index: 7;
+  }
+  #record[hidden] { display: none; }
+  .card {
+    text-align: center;
+    padding: 24px 32px;
+    border: 3px solid #ffd166;
+    border-radius: 18px;
+    background: #12294f;
+    box-shadow: 0 0 35px rgba(255,209,102,.6);
+    animation: pop .5s cubic-bezier(.2,1.6,.4,1);
+  }
+  .card h2 { margin: 0; color: #ffd166; }
+  .card strong { display: block; font-size: 56px; margin-top: 8px; }
+  @keyframes pop { from { transform: scale(.3); opacity: 0; } }
+
+  @media (prefers-reduced-motion: reduce) {
+    .lights span, .card { animation: none; }
+  }
+  .author {
+    position: relative;
+    z-index: 6; /* qor uyumi ustida koʻrinsin */
+    margin: 0;
+    padding: 6px 12px;
+    border-radius: 10px;
+    background: rgba(11,29,58,.85);
+    font-size: 14px;
+  }
+  .author a { color: #ffd166; }
+</style>
+</head>
+<body>
+
+<div class="lights" id="lights"></div>
+<h1>New Year Snake</h1>
+<p class="sub">Happy New Year 2027!</p>
+<div id="score">Score: 0</div>
+<div id="best">Best: 0</div>
+
+<canvas id="game" width="400" height="400"></canvas>
+
+<div class="buttons">
+  <button class="empty" tabindex="-1"></button>
+  <button onclick="changeDirection('up')">↑</button>
+  <button class="empty" tabindex="-1"></button>
+  <button onclick="changeDirection('left')">←</button>
+  <button onclick="changeDirection('down')">↓</button>
+  <button onclick="changeDirection('right')">→</button>
+</div>
+<button id="restart" onclick="restartGame()">Restart</button>
+
+<p class="author">Muallif:
+  <a href="https://github.com/xojayevagulsanam-star" target="_blank" rel="noopener">xojayevagulsanam-star</a>
+</p>
+
+<div id="record" hidden>
+  <div class="card" role="dialog" aria-label="Yangi rekord">
+    <h2>Yangi rekord!</h2>
+    <strong id="recordScore">0</strong>
+    <button id="again" onclick="restartGame()">Yana oʻynash</button>
+  </div>
+</div>
+
+<canvas id="sky"></canvas>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const scoreText = document.getElementById("score");
+const bestText = document.getElementById("best");
+const recordBox = document.getElementById("record");
+const box = 20;
+let snake, food, direction, nextDirection, score, game, over;
+const TICK = 120;          // bitta qadam vaqti (ms)
+let prev, tail, tickTime;  // oldingi holat, boʻgʻin ranglari, oxirgi qadam vaqti
+let grow, untilBig; // oʻsish navbati, katta sovgʻagacha qolgan oddiy sovgʻalar
+
+let best = 0;
+try { best = Number(localStorage.getItem("best")) || 0; } catch (e) {}
+bestText.textContent = "Best: " + best;
+
+const lightColors = ["#e63946", "#ffd166", "#2a9d8f", "#4cc9f0"];
+for (let i = 0; i < 12; i++) {
+  const bulb = document.createElement("span");
+  bulb.style.setProperty("--c", lightColors[i % 4]);
+  bulb.style.animationDelay = (i * 0.2) + "s";
+  document.getElementById("lights").appendChild(bulb);
+}
+
+// ================= QOR =================
+const sky = document.getElementById("sky");
+const sctx = sky.getContext("2d");
+const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const snowColors = ["#ff4d6d", "#ffe14d", "#3dffb5", "#4de1ff", "#c77dff"];
+
+// 5 xil SVG shakl (bitta shox 6 marta aylantiriladi)
+const arms = [
+  '<path d="M0 0V-10M0 -6L-3 -9M0 -6L3 -9"/>',
+  '<path d="M0 0V-10M0 -4L-3 -6M0 -4L3 -6M0 -7L-2 -9M0 -7L2 -9"/>',
+  '<path d="M0 0V-8"/><circle cx="0" cy="-9" r="1.5"/>',
+  '<path d="M0 0V-10M0 -5L4.3 -2.5"/>',
+  '<path d="M0 0V-6L-2.5 -8.5L0 -11L2.5 -8.5L0 -6"/>'
+];
+
+// Har bir shakl va rang oldindan porlash bilan chizib olinadi (tez ishlaydi)
+const sprites = [];
+arms.forEach(arm => {
+  snowColors.forEach(color => {
+    const parts = [0, 60, 120, 180, 240, 300]
+      .map(a => `<g transform="rotate(${a})">${arm}</g>`).join("");
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="-18 -18 36 36">
+      <defs><filter id="g" x="-50%" y="-50%" width="200%" height="200%">
+        <feGaussianBlur stdDeviation="1.8" result="b"/>
+        <feMerge><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter></defs>
+      <g filter="url(#g)" fill="none" stroke="${color}" stroke-width="1.4" stroke-linecap="round">${parts}</g>
+    </svg>`;
+    const img = new Image();
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+    sprites.push(img);
+  });
+});
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const pick = () => sprites[Math.floor(Math.random() * sprites.length)];
+
+let W, H, pile;
+const STEP = 6;       // uyum ustunining kengligi
+const MAX_PILE = 55;  // uyumning maksimal balandligi
+
+function resize() {
+  W = window.innerWidth;
+  H = window.innerHeight;
+  const dpr = window.devicePixelRatio || 1;
+  sky.width = W * dpr;
+  sky.height = H * dpr;
+  sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  pile = Array.from({ length: Math.ceil(W / STEP) + 1 }, () => rand(8, 14));
+}
+window.addEventListener("resize", resize);
+resize();
+
+function newFlake(anywhere) {
+  return {
+    img: pick(),
+    x: rand(0, W),
+    y: anywhere ? rand(-H, H * 0.8) : rand(-100, -30),
+    size: rand(16, 44),
+    speed: rand(25, 90),       // piksel / soniya
+    drift: rand(-18, 18),
+    phase: rand(0, 6.28),
+    angle: rand(0, 6.28),
+    spin: rand(-1, 1),
+    delay: anywhere ? 0 : rand(0, 3)
+  };
+}
+const flakes = calm ? [] : Array.from({ length: 45 }, () => newFlake(true));
+let burst = [];
+
+function addToPile(x, size) {
+  const c = Math.round(x / STEP);
+  for (let i = -3; i <= 3; i++) {
+    const j = c + i;
+    if (pile[j] !== undefined) {
+      pile[j] = Math.min(MAX_PILE, pile[j] + size * 0.025 * (1 - Math.abs(i) / 4));
+    }
+  }
+}
+
+function drawFlake(f, alpha) {
+  if (!f.img.complete || alpha <= 0) return;
+  sctx.save();
+  sctx.globalAlpha = alpha;
+  sctx.translate(f.x, f.y);
+  sctx.rotate(f.angle);
+  sctx.drawImage(f.img, -f.size / 2, -f.size / 2, f.size, f.size);
+  sctx.restore();
+}
+
+// Oʻyin maydoniga yaqinlashganda xiralashadi, ichida koʻrinmaydi
+function fadeNearBoard(f, r) {
+  const dx = Math.max(r.left - f.x, 0, f.x - r.right);
+  const dy = Math.max(r.top - f.y, 0, f.y - r.bottom);
+  return Math.max(0, Math.min(1, (Math.hypot(dx, dy) - f.size / 2) / 60));
+}
+
+function drawPile() {
+  const grad = sctx.createLinearGradient(0, H - MAX_PILE, 0, H);
+  grad.addColorStop(0, "#ffffff");
+  grad.addColorStop(1, "#a9c8f5");
+  sctx.save();
+  sctx.fillStyle = grad;
+  sctx.shadowColor = "#bfe3ff";
+  sctx.shadowBlur = 18;
+  sctx.beginPath();
+  sctx.moveTo(0, H);
+  pile.forEach((h, i) => sctx.lineTo(i * STEP, H - h));
+  sctx.lineTo(W, H);
+  sctx.closePath();
+  sctx.fill();
+  sctx.restore();
+}
+
+// Rekord: markazdan portlash
+function explode() {
+  if (calm) return;
+  for (let i = 0; i < 160; i++) {
+    const a = rand(0, Math.PI * 2);
+    const v = rand(150, 650);
+    burst.push({
+      img: pick(), x: W / 2, y: H / 2,
+      vx: Math.cos(a) * v, vy: Math.sin(a) * v - 120,
+      size: rand(14, 46), angle: a, spin: rand(-6, 6),
+      life: rand(1.6, 3)
+    });
+  }
+}
+
+let last = performance.now();
+function animateSnow(now) {
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  sctx.clearRect(0, 0, W, H);
+  const board = canvas.getBoundingClientRect();
+
+  flakes.forEach((f, i) => {
+    if (f.delay > 0) { f.delay -= dt; return; }
+    f.y += f.speed * dt;
+    f.x += (f.drift + Math.sin(now / 900 + f.phase) * 20) * dt;
+    f.angle += f.spin * dt;
+    const column = Math.max(0, Math.min(pile.length - 1, Math.round(f.x / STEP)));
+    if (f.y >= H - pile[column]) {
+      addToPile(f.x, f.size);
+      flakes[i] = newFlake(false);
+      return;
+    }
+    drawFlake(f, fadeNearBoard(f, board));
+  });
+
+  // uyum sekin erib turadi
+  pile = pile.map(h => Math.max(10, h - 0.4 * dt));
+  drawPile();
+
+  burst = burst.filter(p => (p.life -= dt) > 0);
+  burst.forEach(p => {
+    p.vx *= 1 - 1.2 * dt;
+    p.vy = p.vy * (1 - 1.2 * dt) + 220 * dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.angle += p.spin * dt;
+    drawFlake(p, Math.min(1, p.life));
+  });
+
+  requestAnimationFrame(animateSnow);
+}
+requestAnimationFrame(animateSnow);
+
+// ================= OʻYIN =================
+const giftColors = [
+  ["#e63946", "#ffd166"],
+  ["#2a9d8f", "#f1faee"],
+  ["#4361ee", "#ffd166"],
+  ["#9b5de5", "#fee440"]
+];
+const dots = Array.from({ length: 40 }, () => ({ x: rand(0, 400), y: rand(0, 400), r: rand(0.8, 2.2) }));
+
+const randomBigWait = () => 5 + Math.floor(Math.random() * 11); // 5..15
+
+// Sovgʻa egallagan joyda (x, y) katagi bormi
+const covers = (f, x, y) => x >= f.x && x < f.x + f.size * box && y >= f.y && y < f.y + f.size * box;
+
+function placeFood() {
+  const size = untilBig === 0 ? 2 : 1; // 2x2 = 4 katak
+  const head = snake[0];
+  let spot, tries = 0;
+  do {
+    spot = {
+      x: Math.floor(Math.random() * (21 - size)) * box,
+      y: Math.floor(Math.random() * (21 - size)) * box,
+      c: Math.floor(Math.random() * giftColors.length),
+      size
+    };
+    // katta sovgʻa bosh ustida darhol paydo boʻlmasin
+  } while ((snake.some(p => covers(spot, p.x, p.y)) ||
+            (size === 2 && Math.abs(spot.x - head.x) + Math.abs(spot.y - head.y) < 80)) && ++tries < 500);
+
+  if (tries >= 500) { // katta sovgʻaga joy qolmadi
+    untilBig = randomBigWait();
+    return placeFood();
+  }
+  food = spot;
+}
+
+function startGame() {
+  snake = [{ x: 200, y: 200 }, { x: 180, y: 200 }, { x: 160, y: 200 }];
+  prev = snake.map(p => ({ ...p }));
+  tail = ["#57cc99", "#e63946", "#2a9d8f"];
+  grow = 0;
+  untilBig = randomBigWait();
+  placeFood();
+  direction = nextDirection = "right";
+  score = 0;
+  scoreText.textContent = "Score: 0";
+  clearInterval(game);
+  game = null;
+  over = false;
+}
+
+function drawGift(f) {
+  const [body, ribbon] = f.size === 2 ? ["#d62828", "#ffd166"] : giftColors[f.c];
+  ctx.save();
+  ctx.translate(f.x, f.y);
+  ctx.scale(f.size, f.size);
+  ctx.shadowColor = f.size === 2 ? "#ffd166" : "rgba(0,0,0,.6)";
+  ctx.shadowBlur = f.size === 2 ? 20 : 5;
+  ctx.shadowOffsetY = f.size === 2 ? 0 : 3;
+
+  const g = ctx.createLinearGradient(2, 4, 18, 18);
+  g.addColorStop(0, "#ffffff");
+  g.addColorStop(0.25, body);
+  g.addColorStop(1, body);
+  ctx.fillStyle = g;
+  ctx.fillRect(2, 6, 16, 12);
+  ctx.shadowColor = "transparent";
+  ctx.fillStyle = "rgba(0,0,0,.28)"; // yon tomoni soyada
+  ctx.fillRect(13, 6, 5, 12);
+  ctx.fillStyle = g;
+  ctx.fillRect(1, 4, 18, 4);
+
+  ctx.fillStyle = ribbon;
+  ctx.fillRect(9, 4, 2, 14);
+  ctx.fillRect(2, 11, 16, 2);
+  ctx.beginPath();
+  ctx.arc(7, 3, 3, 0, Math.PI * 2);
+  ctx.arc(13, 3, 3, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (f.size === 2) { // Qorbobo yuzi
+    circle(10, 14.5, 3.8, "white");      // soqol
+    circle(10, 11.5, 2.6, "#ffc9a9");    // yuz
+    circle(9, 11.2, 0.45, "black");
+    circle(11, 11.2, 0.45, "black");
+    circle(10, 12.3, 0.7, "#e5737f");    // burun
+    ctx.fillStyle = "#d62828";           // qalpoq
+    ctx.beginPath();
+    ctx.moveTo(7, 9.6);
+    ctx.lineTo(13, 9.6);
+    ctx.lineTo(12.5, 6);
+    ctx.fill();
+    ctx.fillStyle = "white";
+    ctx.fillRect(6.8, 9, 6.4, 1.4);
+    circle(12.6, 6, 1.1, "white");
+  }
+  ctx.restore();
+}
+
+function drawHat(x, y) {
+  const top = y + 1;
+  ctx.fillStyle = "#d62828";
+  ctx.beginPath();
+  ctx.moveTo(x, top + 3);
+  ctx.lineTo(x + box, top + 3);
+  ctx.lineTo(x + box + 4, top - 8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = "white";
+  ctx.fillRect(x - 1, top + 1, box + 2, 4);
+  ctx.beginPath();
+  ctx.arc(x + box + 4, top - 8, 3.5, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function circle(x, y, r, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function square(x, y, color) {
+  ctx.fillStyle = color;
+  ctx.fillRect(x + 1, y + 1, box - 2, box - 2);
+}
+
+// t: 0 → 1, ikki qadam orasidagi holat
+function drawSnake(t) {
+  const pos = snake.map((p, i) => {
+    const a = prev[Math.min(i, prev.length - 1)];
+    return { x: a.x + (p.x - a.x) * t, y: a.y + (p.y - a.y) * t };
+  });
+
+  for (let i = snake.length - 1; i > 0; i--) {
+    // burilishda burchak boʻsh qolmasin
+    const a = prev[Math.min(i, prev.length - 1)], c = snake[i - 1];
+    if (a.x !== c.x && a.y !== c.y) square(snake[i].x, snake[i].y, tail[i]);
+    square(pos[i].x, pos[i].y, tail[i]);
+  }
+
+  const head = pos[0];
+  square(head.x, head.y, tail[0]);
+
+  const vec = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[direction];
+  const cx = head.x + box / 2 + vec[0] * 4;
+  const cy = head.y + box / 2 + vec[1] * 4 + 1;
+  [-1, 1].forEach(side => {
+    const ex = cx - vec[1] * 4 * side;
+    const ey = cy + vec[0] * 4 * side;
+    circle(ex, ey, 2.2, "white");
+    circle(ex + vec[0], ey + vec[1], 1, "black");
+  });
+  drawHat(head.x, head.y);
+}
+
+function draw() {
+  const t = game && !over ? Math.min(1, (performance.now() - tickTime) / TICK) : 1;
+  ctx.fillStyle = "#0b1d3a";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  dots.forEach(d => circle(d.x, d.y, d.r, "rgba(255,255,255,.45)"));
+  drawGift(food);
+  drawSnake(t);
+
+  ctx.textAlign = "center";
+  if (over) {
+    ctx.fillStyle = "rgba(11,29,58,.8)";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "white";
+    ctx.font = "bold 34px Arial";
+    ctx.fillText("Game Over", 200, 175);
+    ctx.font = "22px Arial";
+    ctx.fillText("Score: " + score, 200, 210);
+    ctx.fillStyle = "#ffd166";
+    ctx.font = "bold 20px Arial";
+    ctx.fillText("Happy New Year 2027!", 200, 250);
+  } else if (!game) {
+    ctx.fillStyle = "#ffd166";
+    ctx.font = "bold 20px Arial";
+    ctx.fillText("Boshlash uchun yoʻnalishni bosing", 200, 130);
+  }
+}
+
+// ekran har yangilanganda qayta chiziladi: silliq harakat
+function render() {
+  draw();
+  requestAnimationFrame(render);
+}
+
+function move() {
+  direction = nextDirection;
+  prev = snake.map(p => ({ ...p }));
+  tickTime = performance.now();
+  const head = { x: snake[0].x, y: snake[0].y };
+  if (direction === "up") head.y -= box;
+  if (direction === "down") head.y += box;
+  if (direction === "left") head.x -= box;
+  if (direction === "right") head.x += box;
+
+  const hitWall = head.x < 0 || head.x >= canvas.width || head.y < 0 || head.y >= canvas.height;
+  if (hitWall || snake.some(p => p.x === head.x && p.y === head.y)) {
+    gameOver();
+    return;
+  }
+
+  snake.unshift(head);
+  if (covers(food, head.x, head.y)) {
+    const points = food.size === 2 ? 4 : 1;
+    score += points;
+    grow += points; // katta sovgʻa: 4 katakka uzayadi
+    const color = food.size === 2 ? "#ffd700" : giftColors[food.c][0];
+    for (let i = 0; i < points; i++) tail.push(color);
+    scoreText.textContent = "Score: " + score;
+    untilBig = food.size === 2 ? randomBigWait() : untilBig - 1;
+    placeFood();
+  }
+  if (grow > 0) grow--;
+  else snake.pop();
+}
+
+function changeDirection(d) {
+  const opposite = { up: "down", down: "up", left: "right", right: "left" };
+  if (over) return;
+  if (direction !== opposite[d]) nextDirection = d;
+  if (!game) { tickTime = performance.now(); game = setInterval(move, TICK); } // birinchi bosishda boshlanadi
+}
+
+function gameOver() {
+  clearInterval(game);
+  over = true;
+
+  const previous = best;
+  if (score > best) {
+    best = score;
+    try { localStorage.setItem("best", best); } catch (e) {}
+    bestText.textContent = "Best: " + best;
+  }
+
+  // faqat oldingi rekord yangilanganda
+  if (previous > 0 && score > previous) {
+    document.getElementById("recordScore").textContent = score;
+    recordBox.hidden = false;
+    explode();
+  }
+}
+
+function restartGame() {
+  recordBox.hidden = true;
+  burst = [];
+  startGame();
+}
+
+document.addEventListener("keydown", e => {
+  const keys = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
+  if (keys[e.key]) {
+    e.preventDefault();
+    changeDirection(keys[e.key]);
+  }
+});
+
+let startX, startY;
+canvas.addEventListener("touchstart", e => {
+  startX = e.touches[0].clientX;
+  startY = e.touches[0].clientY;
+});
+canvas.addEventListener("touchend", e => {
+  const dx = e.changedTouches[0].clientX - startX;
+  const dy = e.changedTouches[0].clientY - startY;
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < 24) return;
+  if (Math.abs(dx) > Math.abs(dy)) changeDirection(dx > 0 ? "right" : "left");
+  else changeDirection(dy > 0 ? "down" : "up");
+});
+
+startGame();
+render();
+</script>
+</body>
+</html>
